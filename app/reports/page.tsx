@@ -13,6 +13,7 @@ import { Spinner } from '../../components/ui/Spinner'
 import { EmptyState } from '../../components/ui/EmptyState'
 import { TableSkeleton } from '../../components/ui/TableSkeleton'
 import { exportForSelf, exportForBank, writeWorkbookToFile } from '../../lib/cashCollectionService'
+import { BANKS, DEFAULT_BANK } from '../../lib/banks'
 
 export default function ReportsPage() {
   const { parties } = useParties()
@@ -20,6 +21,7 @@ export default function ReportsPage() {
   const [filterFromDate, setFilterFromDate] = useState('')
   const [filterToDate, setFilterToDate] = useState('')
   const [filterAccount, setFilterAccount] = useState('')
+  const [selectedExportBank, setSelectedExportBank] = useState('')
   const filterFromDateRef = useRef('')
   const filterToDateRef = useRef('')
   const filterAccountRef = useRef('')
@@ -100,7 +102,7 @@ export default function ReportsPage() {
 
   const PAGE_SIZE = 1000
 
-  const fetchAllForExport = useCallback(async (fromDate?: string, toDate?: string) => {
+  const fetchAllForExport = useCallback(async (fromDate?: string, toDate?: string, bank?: string) => {
     const fd = fromDate || filterFromDateRef.current
     const td = toDate || filterToDateRef.current
     const allData: CashCollectionEntry[] = []
@@ -112,6 +114,7 @@ export default function ReportsPage() {
       if (fd) query = query.gte('date', fd)
       if (td) query = query.lte('date', td)
       if (filterAccountRef.current) query = query.eq('account_no', filterAccountRef.current)
+      if (bank) query = query.eq('bank', bank)
       const { data } = await query
       if (!data || data.length === 0) break
       allData.push(...data)
@@ -143,7 +146,21 @@ export default function ReportsPage() {
 
   const exportSelf = async () => {
     try {
-      const [allEntries, allWithdrawals] = await Promise.all([fetchAllForExport(), fetchAllWithdrawals()])
+      const bank = selectedExportBank
+      const [allEntries, allWithdrawalsRaw] = await Promise.all([
+        fetchAllForExport(undefined, undefined, bank),
+        fetchAllWithdrawals(),
+      ])
+
+      const bankPartyAccounts = bank
+        ? new Set(parties.filter(p => (p.bank || DEFAULT_BANK) === bank).map(p => p.account_no))
+        : null
+      const allWithdrawals = bankPartyAccounts
+        ? allWithdrawalsRaw.filter(w => bankPartyAccounts.has(w.account_no))
+        : allWithdrawalsRaw
+      const exportParties = bankPartyAccounts
+        ? parties.filter(p => bankPartyAccounts.has(p.account_no))
+        : parties
 
       let preRangeBalances: Map<string, number> | undefined
       const fd = filterFromDateRef.current
@@ -151,9 +168,11 @@ export default function ReportsPage() {
         const map = new Map<string, number>()
         let page = 0
         while (true) {
-          const { data } = await supabase.from('cash_collections')
+          let q = supabase.from('cash_collections')
             .select('account_no, amount').lt('date', fd)
             .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+          if (bank) q = q.eq('bank', bank)
+          const { data } = await q
           if (!data || data.length === 0) break
           data.forEach(e => map.set(e.account_no, (map.get(e.account_no) || 0) + e.amount))
           if (data.length < PAGE_SIZE) break
@@ -165,16 +184,19 @@ export default function ReportsPage() {
             .select('account_no, amount').lt('date', fd)
             .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
           if (!data || data.length === 0) break
-          data.forEach(w => map.set(w.account_no, (map.get(w.account_no) || 0) - w.amount))
+          data.forEach(w => {
+            if (bankPartyAccounts && !bankPartyAccounts.has(w.account_no)) return
+            map.set(w.account_no, (map.get(w.account_no) || 0) - w.amount)
+          })
           if (data.length < PAGE_SIZE) break
           page++
         }
         preRangeBalances = map
       }
 
-      const wb = await exportForSelf(allEntries, parties, allWithdrawals, undefined, preRangeBalances)
-      writeWorkbookToFile(wb, 'For Self.xlsx')
-      addToast('Personal report exported', 'success')
+      const wb = await exportForSelf(allEntries, exportParties, allWithdrawals, undefined, preRangeBalances)
+      writeWorkbookToFile(wb, bank ? `For Self - ${bank}.xlsx` : 'For Self.xlsx')
+      addToast(bank ? `Personal report exported (${bank})` : 'Personal report exported', 'success')
     } catch {
       addToast('Failed to export personal report', 'error')
     }
@@ -182,13 +204,14 @@ export default function ReportsPage() {
 
   const exportBank = async () => {
     try {
-      const allEntries = await fetchAllForExport()
+      const bank = selectedExportBank
+      const allEntries = await fetchAllForExport(undefined, undefined, bank)
       const ws = await exportForBank(allEntries)
       const XLSX = await import('xlsx-js-style')
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, 'Bank File')
-      XLSX.writeFile(wb, 'For Bank.xlsx')
-      addToast('Bank file exported', 'success')
+      XLSX.writeFile(wb, bank ? `For Bank - ${bank}.xlsx` : 'For Bank.xlsx')
+      addToast(bank ? `Bank file exported (${bank})` : 'Bank file exported', 'success')
     } catch {
       addToast('Failed to export bank file', 'error')
     }
@@ -221,7 +244,19 @@ export default function ReportsPage() {
             </svg>} />
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3 mb-3">
+        <div className="flex flex-col sm:flex-row gap-3 mb-3 sm:items-end">
+          <div className="sm:w-56 shrink-0">
+            <label htmlFor="exportBank" className="block text-xs font-medium text-gray-600 mb-1.5">Bank for Export</label>
+            <select
+              id="exportBank"
+              value={selectedExportBank}
+              onChange={e => setSelectedExportBank(e.target.value)}
+              className="input-field"
+            >
+              <option value="">All Banks</option>
+              {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
+          </div>
           <Button onClick={exportSelf} variant="success" size="lg" className="flex-1" disabled={entries.length === 0}>
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />

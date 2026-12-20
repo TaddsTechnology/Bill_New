@@ -6,6 +6,7 @@ export type CashCollectionEntry = {
   account_no: string
   amount: number
   collector: string
+  bank?: string
   created_at?: string
 }
 
@@ -21,6 +22,7 @@ export type Party = {
   id?: number
   account_no: string
   name: string
+  bank?: string
   created_at?: string
 }
 

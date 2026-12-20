@@ -13,6 +13,7 @@ import { Spinner } from '../components/ui/Spinner'
 import { EmptyState } from '../components/ui/EmptyState'
 import { TableSkeleton } from '../components/ui/TableSkeleton'
 import { exportForSelf, writeWorkbookToFile } from '../lib/cashCollectionService'
+import { BANKS, DEFAULT_BANK } from '../lib/banks'
 
 const COLLECTORS = ['Kalpesh', 'Sanjay', 'Supan', 'Vipul']
 
@@ -25,6 +26,8 @@ export default function DailyCashCollectionDashboard() {
   const [partyName, setPartyName] = useState('')
   const [amount, setAmount] = useState('')
   const [collector, setCollector] = useState(COLLECTORS[0])
+  const [bank, setBank] = useState<string>(DEFAULT_BANK)
+  const [bankFilter, setBankFilter] = useState('')
   const [partySearch, setPartySearch] = useState('')
   const [showDropdown, setShowDropdown] = useState(false)
   const [totalToday, setTotalToday] = useState(0)
@@ -41,16 +44,17 @@ export default function DailyCashCollectionDashboard() {
   }, [date, getTotalForDate])
 
   const todayFetcher = useCallback(async (offset: number, limit: number) => {
-    const { data, error, count } = await supabase
+    let query = supabase
       .from('cash_collections')
       .select('*', { count: 'exact' })
       .eq('date', today)
       .order('date', { ascending: false })
       .order('id', { ascending: false })
-      .range(offset, offset + limit - 1)
+    if (bankFilter) query = query.eq('bank', bankFilter)
+    const { data, error, count } = await query.range(offset, offset + limit - 1)
     if (error) return { data: [], total: 0 }
     return { data: data || [], total: count }
-  }, [today])
+  }, [today, bankFilter])
 
   const { items: todayEntries, isLoading: todayLoading, hasMore, sentinelRef, reload } = useServerInfiniteScroll(todayFetcher, [todayFetcher])
 
@@ -65,6 +69,7 @@ export default function DailyCashCollectionDashboard() {
   const handlePartySelect = async (party: typeof parties[0]) => {
     setAccountNo(party.account_no)
     setPartyName(party.name)
+    setBank(party.bank || DEFAULT_BANK)
     setPartySearch(`${party.name} (${party.account_no})`)
     setShowDropdown(false)
     const [pastRes, todayRes, pastWdRes, todayWdRes] = await Promise.all([
@@ -88,19 +93,20 @@ export default function DailyCashCollectionDashboard() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!date || !accountNo || !amount) return
+    if (!date || !accountNo || !amount || !bank) return
     if (accountNo.length !== 3 || isNaN(Number(accountNo))) return
     const amt = parseFloat(amount)
     if (isNaN(amt) || amt <= 0) return
 
     setAdding(true)
-    const result = await addEntry({ date, account_no: accountNo, amount: amt, collector })
+    const result = await addEntry({ date, account_no: accountNo, amount: amt, collector, bank })
     if (result) {
       reload()
       setAmount('')
       setAccountNo('')
       setPartyName('')
       setPartySearch('')
+      setBank(DEFAULT_BANK)
       setPartyPastTotal(0)
       setPartyTodayTotal(0)
       if (date === today) {
@@ -152,7 +158,7 @@ export default function DailyCashCollectionDashboard() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label htmlFor="date" className="block text-xs font-medium text-gray-600 mb-1.5">Date</label>
                 <input type="date" id="date" value={date} onChange={e => setDate(e.target.value)} className="input-field" required />
@@ -161,6 +167,12 @@ export default function DailyCashCollectionDashboard() {
                 <label htmlFor="collector" className="block text-xs font-medium text-gray-600 mb-1.5">Collector</label>
                 <select id="collector" value={collector} onChange={e => setCollector(e.target.value)} className="input-field">
                   {COLLECTORS.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="bank" className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
+                <select id="bank" value={bank} onChange={e => setBank(e.target.value)} className="input-field" required>
+                  {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
                 </select>
               </div>
             </div>
@@ -189,7 +201,7 @@ export default function DailyCashCollectionDashboard() {
                         className="w-full text-left px-4 py-2.5 hover:bg-gray-50 transition-colors border-b border-gray-50 last:border-0"
                       >
                         <div className="text-sm font-medium text-gray-900">{p.name}</div>
-                        <div className="text-xs text-gray-400">Account: {p.account_no}</div>
+                        <div className="text-xs text-gray-400">Account: {p.account_no} &bull; {p.bank || DEFAULT_BANK}</div>
                       </button>
                     )) : (
                       <div className="p-4 text-center text-sm text-gray-400">No parties found</div>
@@ -248,12 +260,23 @@ export default function DailyCashCollectionDashboard() {
               <h2 className="text-lg font-semibold text-gray-900">Today&apos;s Entries</h2>
               <span className="badge badge-primary">{todayEntries.length}</span>
             </div>
-            <Button variant="secondary" size="sm" onClick={handleExport}>
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-              Export
-            </Button>
+            <div className="flex items-center gap-2">
+              <select
+                value={bankFilter}
+                onChange={e => setBankFilter(e.target.value)}
+                className="input-field !w-auto text-sm py-1.5"
+                aria-label="Filter entries by bank"
+              >
+                <option value="">All Banks</option>
+                {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+              </select>
+              <Button variant="secondary" size="sm" onClick={handleExport}>
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                Export
+              </Button>
+            </div>
           </div>
 
           {todayEntries.length === 0 ? (
@@ -265,6 +288,7 @@ export default function DailyCashCollectionDashboard() {
                   <tr className="border-b border-gray-100">
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Party</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Account</th>
+                    <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Bank</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Amount</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Collector</th>
                   </tr>
@@ -276,6 +300,7 @@ export default function DailyCashCollectionDashboard() {
                       <tr key={entry.id} className="hover:bg-gray-50/50 transition-colors">
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">{party?.name || 'Unknown'}</td>
                         <td className="px-4 py-3 text-sm font-mono text-gray-500">{entry.account_no}</td>
+                        <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{entry.bank || party?.bank || DEFAULT_BANK}</span></td>
                         <td className="px-4 py-3 text-sm font-semibold text-green-600 text-right">Rs. {entry.amount.toFixed(2)}</td>
                         <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{entry.collector}</span></td>
                       </tr>
@@ -285,7 +310,7 @@ export default function DailyCashCollectionDashboard() {
               </table>
               {hasMore && (
                 <div ref={sentinelRef} className="py-2">
-                  <TableSkeleton rows={2} columns={4} />
+                  <TableSkeleton rows={2} columns={5} />
                 </div>
               )}
             </div>

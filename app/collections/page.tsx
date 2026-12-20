@@ -14,6 +14,7 @@ import { Modal } from '../../components/ui/Modal'
 import { TableSkeleton } from '../../components/ui/TableSkeleton'
 import { ConfirmModal } from '../../components/ui/ConfirmModal'
 import { useToast } from '../../lib/hooks/useToast'
+import { BANKS, DEFAULT_BANK } from '../../lib/banks'
 
 const COLLECTORS = ['Kalpesh', 'Sanjay', 'Supan', 'Vipul']
 
@@ -24,9 +25,11 @@ export default function CollectionsPage() {
   const { addToast } = useToast()
   const [filterDate, setFilterDate] = useState('')
   const [filterAccount, setFilterAccount] = useState('')
+  const [filterBank, setFilterBank] = useState('')
   const filterDateRef = useRef('')
   const filterAccountRef = useRef('')
-  const [editEntry, setEditEntry] = useState<{ id: number; date: string; amount: string; collector: string } | null>(null)
+  const filterBankRef = useRef('')
+  const [editEntry, setEditEntry] = useState<{ id: number; date: string; amount: string; collector: string; bank: string } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
 
   const fetcher = useCallback(async (offset: number, limit: number) => {
@@ -34,6 +37,7 @@ export default function CollectionsPage() {
       .order('date', { ascending: false }).order('id', { ascending: false })
     if (filterDateRef.current) query = query.eq('date', filterDateRef.current)
     if (filterAccountRef.current) query = query.eq('account_no', filterAccountRef.current)
+    if (filterBankRef.current) query = query.eq('bank', filterBankRef.current)
     const { data, error, count } = await query.range(offset, offset + limit - 1)
     if (error) return { data: [], total: 0 }
     return { data: data || [], total: count }
@@ -45,6 +49,7 @@ export default function CollectionsPage() {
     e.preventDefault()
     filterDateRef.current = filterDate
     filterAccountRef.current = filterAccount
+    filterBankRef.current = filterBank
     reload()
   }
 
@@ -55,6 +60,7 @@ export default function CollectionsPage() {
       date: editEntry.date,
       amount: parseFloat(editEntry.amount),
       collector: editEntry.collector,
+      bank: editEntry.bank,
     })
     setEditEntry(null)
     reload()
@@ -79,12 +85,16 @@ export default function CollectionsPage() {
             </svg>
             <h2 className="text-lg font-semibold text-gray-900">Filters</h2>
           </div>
-          <form onSubmit={handleFilter} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <form onSubmit={handleFilter} className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} className="input-field" />
             <input type="text" value={filterAccount} onChange={e => setFilterAccount(e.target.value)} maxLength={3} className="input-field" placeholder="Account no..." />
+            <select value={filterBank} onChange={e => setFilterBank(e.target.value)} className="input-field" aria-label="Filter by bank">
+              <option value="">All Banks</option>
+              {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
             <div className="flex gap-2">
               <Button type="submit" variant="primary" className="flex-1">Apply</Button>
-              <Button type="button" variant="secondary" className="flex-1" onClick={() => { setFilterDate(''); setFilterAccount(''); filterDateRef.current = ''; filterAccountRef.current = ''; reload() }}>Clear</Button>
+              <Button type="button" variant="secondary" className="flex-1" onClick={() => { setFilterDate(''); setFilterAccount(''); setFilterBank(''); filterDateRef.current = ''; filterAccountRef.current = ''; filterBankRef.current = ''; reload() }}>Clear</Button>
             </div>
           </form>
         </Card>
@@ -108,6 +118,7 @@ export default function CollectionsPage() {
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Date</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Party</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Account</th>
+                    <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Bank</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Amount</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Collector</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Actions</th>
@@ -121,11 +132,12 @@ export default function CollectionsPage() {
                         <td className="px-4 py-3 text-sm text-gray-600">{formatDate(entry.date)}</td>
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">{party?.name || 'Unknown'}</td>
                         <td className="px-4 py-3 text-sm font-mono text-gray-500">{entry.account_no}</td>
+                        <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{entry.bank || party?.bank || DEFAULT_BANK}</span></td>
                         <td className="px-4 py-3 text-sm font-semibold text-green-600 text-right">Rs. {entry.amount.toFixed(2)}</td>
                         <td className="px-4 py-3"><span className="badge badge-primary">{entry.collector}</span></td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex justify-end gap-1">
-                            <button onClick={() => setEditEntry({ id: entry.id!, date: entry.date, amount: entry.amount.toString(), collector: entry.collector })}
+                            <button onClick={() => setEditEntry({ id: entry.id!, date: entry.date, amount: entry.amount.toString(), collector: entry.collector, bank: entry.bank || party?.bank || DEFAULT_BANK })}
                               className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors" title="Edit">
                               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -146,7 +158,7 @@ export default function CollectionsPage() {
               </table>
               {hasMore && (
                 <div ref={sentinelRef} className="py-2">
-                  <TableSkeleton rows={2} columns={6} />
+                  <TableSkeleton rows={2} columns={7} />
                 </div>
               )}
             </div>
@@ -169,6 +181,12 @@ export default function CollectionsPage() {
               <label className="block text-xs font-medium text-gray-600 mb-1.5">Collector</label>
               <select value={editEntry.collector} onChange={e => setEditEntry({ ...editEntry, collector: e.target.value })} className="input-field">
                 {COLLECTORS.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
+              <select value={editEntry.bank} onChange={e => setEditEntry({ ...editEntry, bank: e.target.value })} className="input-field" required>
+                {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
               </select>
             </div>
             <div className="flex justify-end gap-2 pt-2">

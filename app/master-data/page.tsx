@@ -14,15 +14,18 @@ import { ConfirmModal } from '../../components/ui/ConfirmModal'
 import { PartyReportModal } from '../../components/PartyReportModal'
 import { useToast } from '../../lib/hooks/useToast'
 import { getPartyCollectionTotals, getPartyWithdrawalTotals } from '../../lib/cashCollectionService'
+import { BANKS, DEFAULT_BANK } from '../../lib/banks'
 
 export default function MasterDataPage() {
   const { parties, loading, addParty, updateParty, deleteParty } = useParties()
 
   const [name, setName] = useState('')
   const [accountNo, setAccountNo] = useState('')
-  const [editP, setEditP] = useState<{ id: number; name: string; accountNo: string } | null>(null)
+  const [bank, setBank] = useState<string>(DEFAULT_BANK)
+  const [editP, setEditP] = useState<{ id: number; name: string; accountNo: string; bank: string } | null>(null)
   const { addToast } = useToast()
   const [search, setSearch] = useState('')
+  const [bankFilter, setBankFilter] = useState('')
   const [reportOpen, setReportOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   const [collTotals, setCollTotals] = useState<Record<string, number>>({})
@@ -42,28 +45,34 @@ export default function MasterDataPage() {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name || !accountNo) return
+    if (!name || !accountNo || !bank) return
     if (accountNo.length !== 3 || isNaN(Number(accountNo))) return
-    await addParty({ name, account_no: accountNo })
+    await addParty({ name, account_no: accountNo, bank })
     setName('')
     setAccountNo('')
+    setBank(DEFAULT_BANK)
   }
 
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editP) return
     if (editP.accountNo.length !== 3 || isNaN(Number(editP.accountNo))) return
-    await updateParty(editP.id, { name: editP.name, account_no: editP.accountNo })
+    await updateParty(editP.id, { name: editP.name, account_no: editP.accountNo, bank: editP.bank })
     setEditP(null)
   }
 
-  const filteredParties = useMemo(() => {
-    if (!search) return parties
+  const matchesFilters = useMemo(() => {
     const s = search.toLowerCase()
-    return parties.filter(p =>
-      p.name.toLowerCase().includes(s) || p.account_no.includes(search)
-    )
-  }, [parties, search])
+    return (p: { name: string; account_no: string; bank?: string }) => {
+      const matchesSearch = !search || p.name.toLowerCase().includes(s) || p.account_no.includes(search)
+      const matchesBank = !bankFilter || p.bank === bankFilter
+      return matchesSearch && matchesBank
+    }
+  }, [search, bankFilter])
+
+  const filteredParties = useMemo(() => {
+    return parties.filter(matchesFilters)
+  }, [parties, matchesFilters])
 
   const partyStats = useMemo(() => {
     return parties.map(p => ({
@@ -75,12 +84,8 @@ export default function MasterDataPage() {
   }, [parties, collTotals, wdTotals])
 
   const visibleStats = useMemo(() => {
-    if (!search) return partyStats
-    const s = search.toLowerCase()
-    return partyStats.filter(p =>
-      p.name.toLowerCase().includes(s) || p.account_no.includes(search)
-    )
-  }, [partyStats, search])
+    return partyStats.filter(matchesFilters)
+  }, [partyStats, matchesFilters])
 
   const { visibleCount, sentinelRef, hasMore } = useInfiniteScroll({
     totalItems: filteredParties.length,
@@ -118,7 +123,7 @@ export default function MasterDataPage() {
             </svg>
             <h2 className="text-lg font-semibold text-gray-900">Add New Party</h2>
           </div>
-          <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1.5">Party Name</label>
               <input type="text" value={name} onChange={e => setName(e.target.value)} className="input-field" placeholder="Enter name" required />
@@ -126,6 +131,12 @@ export default function MasterDataPage() {
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1.5">Account No (3 digits)</label>
               <input type="text" value={accountNo} onChange={e => setAccountNo(e.target.value)} maxLength={3} className="input-field" placeholder="123" required />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
+              <select value={bank} onChange={e => setBank(e.target.value)} className="input-field" required>
+                {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+              </select>
             </div>
             <div className="flex items-end">
               <Button type="submit" size="lg" className="w-full">
@@ -155,6 +166,7 @@ export default function MasterDataPage() {
                   <tr className="border-b border-gray-100">
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Account</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Name</th>
+                    <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Bank</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Total Collection</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Total Withdrawal</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Net</th>
@@ -165,6 +177,7 @@ export default function MasterDataPage() {
                     <tr key={p.id} className="hover:bg-gray-50/50 transition-colors">
                       <td className="px-4 py-3 text-sm font-mono text-gray-500">{p.account_no}</td>
                       <td className="px-4 py-3 text-sm font-medium text-gray-900">{p.name}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{p.bank || DEFAULT_BANK}</span></td>
                       <td className="px-4 py-3 text-sm font-semibold text-green-600 text-right">Rs. {p.totalCollection.toFixed(2)}</td>
                       <td className="px-4 py-3 text-sm font-semibold text-red-600 text-right">Rs. {p.totalWithdrawal.toFixed(2)}</td>
                       <td className={`px-4 py-3 text-sm font-semibold text-right ${p.net >= 0 ? 'text-green-700' : 'text-red-700'}`}>
@@ -176,7 +189,7 @@ export default function MasterDataPage() {
               </table>
               {hasMore && (
                 <div className="py-2">
-                  <TableSkeleton rows={2} columns={5} />
+                  <TableSkeleton rows={2} columns={6} />
                 </div>
               )}
             </div>
@@ -192,8 +205,8 @@ export default function MasterDataPage() {
             <span className="badge badge-primary">{parties.length} total</span>
           </div>
 
-          <div className="mb-4">
-            <div className="relative">
+          <div className="mb-4 flex flex-col sm:flex-row gap-3">
+            <div className="relative flex-1">
               <input
                 type="text"
                 value={search}
@@ -206,6 +219,15 @@ export default function MasterDataPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
             </div>
+            <select
+              value={bankFilter}
+              onChange={e => setBankFilter(e.target.value)}
+              className="input-field sm:w-48"
+              aria-label="Filter by bank"
+            >
+              <option value="">All Banks</option>
+              {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
           </div>
 
           {filteredParties.length === 0 ? (
@@ -217,6 +239,7 @@ export default function MasterDataPage() {
                   <tr className="border-b border-gray-100">
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Name</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Account No</th>
+                    <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Bank</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Actions</th>
                   </tr>
                 </thead>
@@ -225,9 +248,10 @@ export default function MasterDataPage() {
                     <tr key={p.id} className="hover:bg-gray-50/50 transition-colors">
                       <td className="px-4 py-3 text-sm font-medium text-gray-900">{p.name}</td>
                       <td className="px-4 py-3 text-sm font-mono text-gray-500">{p.account_no}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{p.bank || DEFAULT_BANK}</span></td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1">
-                          <button onClick={() => setEditP({ id: p.id!, name: p.name, accountNo: p.account_no })}
+                          <button onClick={() => setEditP({ id: p.id!, name: p.name, accountNo: p.account_no, bank: p.bank || DEFAULT_BANK })}
                             className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors" title="Edit">
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -265,6 +289,12 @@ export default function MasterDataPage() {
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1.5">Account No (3 digits)</label>
               <input type="text" value={editP.accountNo} onChange={e => setEditP({ ...editP, accountNo: e.target.value })} maxLength={3} className="input-field" required />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
+              <select value={editP.bank} onChange={e => setEditP({ ...editP, bank: e.target.value })} className="input-field" required>
+                {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+              </select>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="secondary" onClick={() => setEditP(null)}>Cancel</Button>
