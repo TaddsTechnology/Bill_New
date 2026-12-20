@@ -7,6 +7,7 @@ import { useAuth } from '../../lib/hooks/useAuth'
 import { ConfirmModal } from '../../components/ui/ConfirmModal'
 import { Button } from '../../components/ui/Button'
 import { supabase, type Party } from '../../lib/supabaseClient'
+import { bankOf, formatAccountNo, normalizeAccountNo } from '../../lib/accounts'
 import {
   getEntriesForCleanup,
   deleteSelectedEntries,
@@ -43,7 +44,7 @@ export default function ProfilePage() {
     if (!cleanupFromDate || !cleanupToDate) return
     setCleanupLoading(true)
     try {
-      const entries = await getEntriesForCleanup(cleanupFromDate, cleanupToDate, cleanupAccount || undefined)
+      const entries = await getEntriesForCleanup(cleanupFromDate, cleanupToDate, cleanupAccount ? normalizeAccountNo(cleanupAccount) : undefined)
       setCleanupEntries(entries)
       setSelectedKeys(new Set())
       if (entries.length === 0) {
@@ -264,8 +265,8 @@ export default function ProfilePage() {
                       />
                       <datalist id="cleanup-accounts">
                         {parties.map(p => (
-                          <option key={p.account_no} value={p.account_no}>
-                            {p.account_no} - {p.name}
+                          <option key={p.id} value={p.account_no}>
+                            {formatAccountNo(p.account_no, p.bank)} - {p.name} ({bankOf(p.bank)})
                           </option>
                         ))}
                       </datalist>
@@ -314,6 +315,7 @@ export default function ProfilePage() {
                             />
                           </th>
                           <th className="py-2 text-left text-gray-600 font-medium whitespace-nowrap">Account</th>
+                          <th className="py-2 text-left text-gray-600 font-medium whitespace-nowrap">Bank</th>
                           <th className="py-2 text-left text-gray-600 font-medium whitespace-nowrap">Date</th>
                           <th className="py-2 text-left text-gray-600 font-medium whitespace-nowrap">Type</th>
                           <th className="py-2 text-right text-gray-600 font-medium whitespace-nowrap">Amount</th>
@@ -333,7 +335,8 @@ export default function ProfilePage() {
                                   className="accent-gray-900"
                                 />
                               </td>
-                              <td className="py-1.5 whitespace-nowrap">{e.account_no}</td>
+                              <td className="py-1.5 whitespace-nowrap">{formatAccountNo(e.account_no, e.bank)}</td>
+                              <td className="py-1.5 whitespace-nowrap">{bankOf(e.bank)}</td>
                               <td className="py-1.5 whitespace-nowrap">{e.date}</td>
                               <td className="py-1.5 whitespace-nowrap">
                                 <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${

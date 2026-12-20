@@ -15,6 +15,7 @@ import { TableSkeleton } from '../../components/ui/TableSkeleton'
 import { ConfirmModal } from '../../components/ui/ConfirmModal'
 import { useToast } from '../../lib/hooks/useToast'
 import { BANKS, DEFAULT_BANK } from '../../lib/banks'
+import { formatAccountNo, matchesParty, normalizeAccountNo } from '../../lib/accounts'
 
 const COLLECTORS = ['Kalpesh', 'Sanjay', 'Supan', 'Vipul']
 
@@ -36,7 +37,7 @@ export default function CollectionsPage() {
     let query = supabase.from('cash_collections').select('*', { count: 'exact' })
       .order('date', { ascending: false }).order('id', { ascending: false })
     if (filterDateRef.current) query = query.eq('date', filterDateRef.current)
-    if (filterAccountRef.current) query = query.eq('account_no', filterAccountRef.current)
+    if (filterAccountRef.current) query = query.eq('account_no', normalizeAccountNo(filterAccountRef.current))
     if (filterBankRef.current) query = query.eq('bank', filterBankRef.current)
     const { data, error, count } = await query.range(offset, offset + limit - 1)
     if (error) return { data: [], total: 0 }
@@ -126,12 +127,13 @@ export default function CollectionsPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {entries.map(entry => {
-                    const party = parties.find(p => p.account_no === entry.account_no)
+                    const party = parties.find(p => matchesParty(entry.account_no, entry.bank, p))
+                    const entryBank = entry.bank || party?.bank || DEFAULT_BANK
                     return (
                       <tr key={entry.id} className="hover:bg-gray-50/50 transition-colors">
                         <td className="px-4 py-3 text-sm text-gray-600">{formatDate(entry.date)}</td>
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">{party?.name || 'Unknown'}</td>
-                        <td className="px-4 py-3 text-sm font-mono text-gray-500">{entry.account_no}</td>
+                        <td className="px-4 py-3 text-sm font-mono text-gray-500">{formatAccountNo(entry.account_no, entryBank)}</td>
                         <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{entry.bank || party?.bank || DEFAULT_BANK}</span></td>
                         <td className="px-4 py-3 text-sm font-semibold text-green-600 text-right">Rs. {entry.amount.toFixed(2)}</td>
                         <td className="px-4 py-3"><span className="badge badge-primary">{entry.collector}</span></td>

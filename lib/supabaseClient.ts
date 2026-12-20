@@ -15,6 +15,7 @@ export type Withdrawal = {
   date: string
   account_no: string
   amount: number
+  bank?: string
   created_at?: string
 }
 

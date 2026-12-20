@@ -7,6 +7,7 @@ import { TableSkeleton } from './ui/TableSkeleton'
 import { supabase } from '../lib/supabaseClient'
 import { exportForParty, writeWorkbookToFile } from '../lib/cashCollectionService'
 import type { Party, CashCollectionEntry, Withdrawal } from '../lib/supabaseClient'
+import { bankOf, formatAccountNo } from '../lib/accounts'
 
 type Props = {
   open: boolean
@@ -29,17 +30,20 @@ export function PartyReportModal({ open, onClose, parties }: Props) {
     if (!selected) return
     setDataLoading(true)
     try {
+      const selectedBank = bankOf(selected.bank)
       const [ed, wd] = await Promise.all([
         supabase
           .from('cash_collections')
           .select('*')
           .eq('account_no', selected.account_no)
+          .eq('bank', selectedBank)
           .order('date', { ascending: false })
           .order('id', { ascending: false }),
         supabase
           .from('withdrawals')
           .select('*')
           .eq('account_no', selected.account_no)
+          .eq('bank', selectedBank)
           .order('date', { ascending: false })
           .order('id', { ascending: false }),
       ])
@@ -73,7 +77,10 @@ export function PartyReportModal({ open, onClose, parties }: Props) {
     if (!search) return parties
     const s = search.toLowerCase()
     return parties.filter(p =>
-      p.name.toLowerCase().includes(s) || p.account_no.includes(search)
+      p.name.toLowerCase().includes(s) ||
+      p.account_no.includes(search) ||
+      formatAccountNo(p.account_no, p.bank).toLowerCase().includes(s) ||
+      bankOf(p.bank).toLowerCase().includes(s)
     )
   }, [parties, search])
 
@@ -109,7 +116,8 @@ export function PartyReportModal({ open, onClose, parties }: Props) {
         toDate: toDate || undefined,
       })
       const safeName = selected.name.replace(/[^A-Za-z0-9]/g, '_')
-      writeWorkbookToFile(wb, `Party_${safeName}_${selected.account_no}.xlsx`)
+      const bankTag = bankOf(selected.bank).replace(/[^A-Za-z0-9]/g, '')
+      writeWorkbookToFile(wb, `Party_${safeName}_${bankTag}_${formatAccountNo(selected.account_no, selected.bank)}.xlsx`)
       onClose()
     } catch (e) {
       console.error('Failed to generate report', e)
@@ -150,7 +158,7 @@ export function PartyReportModal({ open, onClose, parties }: Props) {
               <div>
                 <div className="text-xs font-medium text-blue-600 uppercase tracking-wider">Selected Party</div>
                 <div className="text-base font-semibold text-gray-900 mt-0.5">{selected.name}</div>
-                <div className="text-xs font-mono text-gray-500 mt-0.5">Account: {selected.account_no}</div>
+                <div className="text-xs font-mono text-gray-500 mt-0.5">Account: {formatAccountNo(selected.account_no, selected.bank)} &bull; {bankOf(selected.bank)}</div>
               </div>
               <button
                 type="button"
@@ -200,7 +208,7 @@ export function PartyReportModal({ open, onClose, parties }: Props) {
                     >
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-gray-900 truncate">{p.name}</div>
-                        <div className="text-xs font-mono text-gray-500">Account: {p.account_no}</div>
+                        <div className="text-xs font-mono text-gray-500">Account: {formatAccountNo(p.account_no, p.bank)} &bull; {bankOf(p.bank)}</div>
                       </div>
                       <svg className="w-4 h-4 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />

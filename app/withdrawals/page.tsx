@@ -15,6 +15,8 @@ import { Modal } from '../../components/ui/Modal'
 import { TableSkeleton } from '../../components/ui/TableSkeleton'
 import { ConfirmModal } from '../../components/ui/ConfirmModal'
 import { useToast } from '../../lib/hooks/useToast'
+import { BANKS, DEFAULT_BANK } from '../../lib/banks'
+import { bankOf, formatAccountNo, isValidStoredAccount, matchesParty, normalizeAccountNo, validateAccountInput } from '../../lib/accounts'
 
 export default function WithdrawalsPage() {
   const { addWithdrawal, updateWithdrawal, deleteWithdrawal, getTotalForDate } = useWithdrawals()
@@ -24,11 +26,13 @@ export default function WithdrawalsPage() {
   const [amount, setAmount] = useState('')
   const [accountNo, setAccountNo] = useState('')
   const [accountSearch, setAccountSearch] = useState('')
+  const [bank, setBank] = useState<string>(DEFAULT_BANK)
   const [showDropdown, setShowDropdown] = useState(false)
   const [filterDate, setFilterDate] = useState('')
   const [filterAccount, setFilterAccount] = useState('')
+  const [filterBank, setFilterBank] = useState('')
   const { addToast } = useToast()
-  const [editW, setEditW] = useState<{ id: number; date: string; amount: string; accountNo: string } | null>(null)
+  const [editW, setEditW] = useState<{ id: number; date: string; amount: string; accountNo: string; bank: string } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   const [totalToday, setTotalToday] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -42,27 +46,33 @@ export default function WithdrawalsPage() {
     if (!accountSearch) return []
     const s = accountSearch.toLowerCase()
     return parties.filter(p =>
-      p.name.toLowerCase().includes(s) || p.account_no.includes(accountSearch)
+      p.name.toLowerCase().includes(s) ||
+      p.account_no.includes(accountSearch) ||
+      formatAccountNo(p.account_no, p.bank).toLowerCase().includes(s) ||
+      bankOf(p.bank).toLowerCase().includes(s)
     )
   }, [parties, accountSearch])
 
   const handleAccountSelect = (party: typeof parties[0]) => {
+    const partyBank = bankOf(party.bank)
     setAccountNo(party.account_no)
-    setAccountSearch(`${party.name} (${party.account_no})`)
+    setBank(partyBank)
+    setAccountSearch(`${party.name} (${formatAccountNo(party.account_no, partyBank)} • ${partyBank})`)
     setShowDropdown(false)
     setTimeout(() => amountRef.current?.focus(), 0)
   }
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!date || !amount || !accountNo) return
-    if (accountNo.length !== 3 || isNaN(Number(accountNo))) return
+    if (!date || !amount || !accountNo || !bank) return
+    if (!isValidStoredAccount(accountNo)) return
     const amt = parseFloat(amount)
     if (isNaN(amt) || amt <= 0) return
-    await addWithdrawal({ date, account_no: accountNo, amount: amt })
+    await addWithdrawal({ date, account_no: accountNo, amount: amt, bank })
     setAmount('')
     setAccountNo('')
     setAccountSearch('')
+    setBank(DEFAULT_BANK)
     setTimeout(() => searchRef.current?.focus(), 0)
     const t = await getTotalForDate(date)
     setTotalToday(t)
@@ -72,10 +82,13 @@ export default function WithdrawalsPage() {
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editW) return
+    const err = validateAccountInput(editW.bank, editW.accountNo)
+    if (err) { addToast(err, 'error'); return }
     await updateWithdrawal(editW.id, {
       date: editW.date,
-      account_no: editW.accountNo,
+      account_no: normalizeAccountNo(editW.accountNo),
       amount: parseFloat(editW.amount),
+      bank: editW.bank,
     })
     setEditW(null)
     reload()
@@ -92,15 +105,16 @@ export default function WithdrawalsPage() {
     let query = supabase.from('withdrawals').select('*', { count: 'exact' })
       .order('date', { ascending: false }).order('id', { ascending: false })
     if (filterDate) query = query.eq('date', filterDate)
-    if (filterAccount) query = query.eq('account_no', filterAccount)
+    if (filterAccount) query = query.eq('account_no', normalizeAccountNo(filterAccount))
+    if (filterBank) query = query.eq('bank', filterBank)
     const { data, error, count } = await query.range(offset, offset + limit - 1)
     if (error) return { data: [], total: 0 }
     return { data: data || [], total: count }
-  }, [filterDate, filterAccount])
+  }, [filterDate, filterAccount, filterBank])
 
   const { items: withdrawals, isLoading, hasMore, totalCount, sentinelRef, reload } = useServerInfiniteScroll(
     fetcher,
-    [filterDate, filterAccount],
+    [filterDate, filterAccount, filterBank],
     { initialBatch: 20, batchSize: 20 }
   )
 
@@ -149,7 +163,7 @@ export default function WithdrawalsPage() {
                   onChange={e => { setAccountSearch(e.target.value); setShowDropdown(true) }}
                   onFocus={() => setShowDropdown(true)}
                   className="input-field pr-10"
-                  placeholder="Type name or 3-digit account no..."
+                  placeholder="Type name, account no or bank..."
                   autoComplete="off"
                   required
                 />
@@ -164,7 +178,7 @@ export default function WithdrawalsPage() {
                         className="w-full text-left px-4 py-2.5 hover:bg-red-50 transition-colors border-b border-gray-50 last:border-0"
                       >
                         <div className="text-sm font-medium text-gray-900">{p.name}</div>
-                        <div className="text-xs text-gray-400">Account: {p.account_no}</div>
+                        <div className="text-xs text-gray-400">Account: {formatAccountNo(p.account_no, p.bank)} &bull; {p.bank || DEFAULT_BANK}</div>
                       </button>
                     )) : (
                       <div className="p-4 text-center text-sm text-gray-400">No parties found</div>
@@ -173,9 +187,17 @@ export default function WithdrawalsPage() {
                 )}
               </div>
             </div>
-            <div>
-              <label htmlFor="wamount" className="block text-xs font-medium text-gray-600 mb-1.5">Amount (Rs.)</label>
-              <input ref={amountRef} id="wamount" type="number" step="0.01" min="0" value={amount} onChange={e => setAmount(e.target.value)} className="input-field" placeholder="0.00" required />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="wbank" className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
+                <select id="wbank" value={bank} onChange={e => setBank(e.target.value)} className="input-field" required>
+                  {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="wamount" className="block text-xs font-medium text-gray-600 mb-1.5">Amount (Rs.)</label>
+                <input ref={amountRef} id="wamount" type="number" step="0.01" min="0" value={amount} onChange={e => setAmount(e.target.value)} className="input-field" placeholder="0.00" required />
+              </div>
             </div>
             <div className="flex justify-end">
               <Button type="submit" variant="danger" size="lg">
@@ -195,12 +217,16 @@ export default function WithdrawalsPage() {
             </svg>
             <h2 className="text-lg font-semibold text-gray-900">Filters</h2>
           </div>
-          <form onSubmit={handleFilter} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <form onSubmit={handleFilter} className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} className="input-field" />
-            <input type="text" value={filterAccount} onChange={e => setFilterAccount(e.target.value)} maxLength={3} className="input-field" placeholder="Account no..." />
+            <input type="text" inputMode="numeric" value={filterAccount} onChange={e => setFilterAccount(e.target.value.replace(/\D/g, '').slice(0, 3))} maxLength={3} className="input-field" placeholder="Account no..." />
+            <select value={filterBank} onChange={e => setFilterBank(e.target.value)} className="input-field" aria-label="Filter by bank">
+              <option value="">All Banks</option>
+              {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
             <div className="flex gap-2">
               <Button type="submit" variant="primary" className="flex-1">Apply</Button>
-              <Button type="button" variant="secondary" className="flex-1" onClick={() => { setFilterDate(''); setFilterAccount(''); reload() }}>Clear</Button>
+              <Button type="button" variant="secondary" className="flex-1" onClick={() => { setFilterDate(''); setFilterAccount(''); setFilterBank(''); reload() }}>Clear</Button>
             </div>
           </form>
         </Card>
@@ -224,22 +250,25 @@ export default function WithdrawalsPage() {
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Date</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Party</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Account</th>
+                    <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Bank</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Amount</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {withdrawals.map(w => {
-                    const party = parties.find(p => p.account_no === w.account_no)
+                    const party = parties.find(p => matchesParty(w.account_no, w.bank, p))
+                    const wBank = w.bank || party?.bank || DEFAULT_BANK
                     return (
                       <tr key={w.id} className="hover:bg-gray-50/50 transition-colors">
                         <td className="px-4 py-3 text-sm text-gray-600">{formatDate(w.date)}</td>
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">{party?.name || 'Unknown'}</td>
-                        <td className="px-4 py-3 text-sm font-mono text-gray-500">{w.account_no}</td>
+                        <td className="px-4 py-3 text-sm font-mono text-gray-500">{formatAccountNo(w.account_no, wBank)}</td>
+                        <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{wBank}</span></td>
                         <td className="px-4 py-3 text-sm font-semibold text-red-600 text-right">Rs. {w.amount.toFixed(2)}</td>
                         <td className="px-4 py-3 text-right">
                           <div className="flex justify-end gap-1">
-                            <button onClick={() => setEditW({ id: w.id!, date: w.date, amount: w.amount.toString(), accountNo: w.account_no })}
+                            <button onClick={() => setEditW({ id: w.id!, date: w.date, amount: w.amount.toString(), accountNo: formatAccountNo(w.account_no, wBank), bank: wBank })}
                               className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors" title="Edit">
                               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -260,7 +289,7 @@ export default function WithdrawalsPage() {
               </table>
               {hasMore && (
                 <div ref={sentinelRef} className="py-2">
-                  <TableSkeleton rows={2} columns={5} />
+                  <TableSkeleton rows={2} columns={6} />
                 </div>
               )}
             </div>
@@ -285,8 +314,24 @@ export default function WithdrawalsPage() {
               <input type="date" value={editW.date} onChange={e => setEditW({ ...editW, date: e.target.value })} className="input-field" required />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1.5">Account No (3 digits)</label>
-              <input type="text" maxLength={3} value={editW.accountNo} onChange={e => setEditW({ ...editW, accountNo: e.target.value })} className="input-field" required />
+              <label className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
+              <select value={editW.bank} onChange={e => setEditW({ ...editW, bank: e.target.value })} className="input-field" required>
+                {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1.5">
+                Account No ({editW.bank === 'Sarangpur Bank' ? '1–3 digits' : '3 digits'})
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={3}
+                value={editW.accountNo}
+                onChange={e => setEditW({ ...editW, accountNo: e.target.value.replace(/\D/g, '').slice(0, 3) })}
+                className="input-field"
+                required
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1.5">Amount</label>

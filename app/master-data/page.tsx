@@ -15,6 +15,7 @@ import { PartyReportModal } from '../../components/PartyReportModal'
 import { useToast } from '../../lib/hooks/useToast'
 import { getPartyCollectionTotals, getPartyWithdrawalTotals } from '../../lib/cashCollectionService'
 import { BANKS, DEFAULT_BANK } from '../../lib/banks'
+import { accountKey, formatAccountNo, normalizeAccountNo, validateAccountInput } from '../../lib/accounts'
 
 export default function MasterDataPage() {
   const { parties, loading, addParty, updateParty, deleteParty } = useParties()
@@ -46,8 +47,9 @@ export default function MasterDataPage() {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name || !accountNo || !bank) return
-    if (accountNo.length !== 3 || isNaN(Number(accountNo))) return
-    await addParty({ name, account_no: accountNo, bank })
+    const err = validateAccountInput(bank, accountNo)
+    if (err) { addToast(err, 'error'); return }
+    await addParty({ name, account_no: normalizeAccountNo(accountNo), bank })
     setName('')
     setAccountNo('')
     setBank(DEFAULT_BANK)
@@ -56,15 +58,16 @@ export default function MasterDataPage() {
   const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editP) return
-    if (editP.accountNo.length !== 3 || isNaN(Number(editP.accountNo))) return
-    await updateParty(editP.id, { name: editP.name, account_no: editP.accountNo, bank: editP.bank })
+    const err = validateAccountInput(editP.bank, editP.accountNo)
+    if (err) { addToast(err, 'error'); return }
+    await updateParty(editP.id, { name: editP.name, account_no: normalizeAccountNo(editP.accountNo), bank: editP.bank })
     setEditP(null)
   }
 
   const matchesFilters = useMemo(() => {
     const s = search.toLowerCase()
     return (p: { name: string; account_no: string; bank?: string }) => {
-      const matchesSearch = !search || p.name.toLowerCase().includes(s) || p.account_no.includes(search)
+      const matchesSearch = !search || p.name.toLowerCase().includes(s) || p.account_no.includes(search) || formatAccountNo(p.account_no, p.bank).toLowerCase().includes(s)
       const matchesBank = !bankFilter || p.bank === bankFilter
       return matchesSearch && matchesBank
     }
@@ -75,12 +78,15 @@ export default function MasterDataPage() {
   }, [parties, matchesFilters])
 
   const partyStats = useMemo(() => {
-    return parties.map(p => ({
-      ...p,
-      totalCollection: collTotals[p.account_no] || 0,
-      totalWithdrawal: wdTotals[p.account_no] || 0,
-      net: (collTotals[p.account_no] || 0) - (wdTotals[p.account_no] || 0),
-    }))
+    return parties.map(p => {
+      const key = accountKey(p.account_no, p.bank)
+      return {
+        ...p,
+        totalCollection: collTotals[key] || 0,
+        totalWithdrawal: wdTotals[key] || 0,
+        net: (collTotals[key] || 0) - (wdTotals[key] || 0),
+      }
+    })
   }, [parties, collTotals, wdTotals])
 
   const visibleStats = useMemo(() => {
@@ -129,8 +135,19 @@ export default function MasterDataPage() {
               <input type="text" value={name} onChange={e => setName(e.target.value)} className="input-field" placeholder="Enter name" required />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1.5">Account No (3 digits)</label>
-              <input type="text" value={accountNo} onChange={e => setAccountNo(e.target.value)} maxLength={3} className="input-field" placeholder="123" required />
+              <label className="block text-xs font-medium text-gray-600 mb-1.5">
+                Account No ({bank === 'Sarangpur Bank' ? '1–3 digits' : '3 digits'})
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={accountNo}
+                onChange={e => setAccountNo(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                maxLength={3}
+                className="input-field"
+                placeholder={bank === 'Sarangpur Bank' ? '1 to 999' : '123'}
+                required
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
@@ -175,7 +192,7 @@ export default function MasterDataPage() {
                 <tbody className="divide-y divide-gray-50">
                   {visibleStats.slice(0, visibleCount).map(p => (
                     <tr key={p.id} className="hover:bg-gray-50/50 transition-colors">
-                      <td className="px-4 py-3 text-sm font-mono text-gray-500">{p.account_no}</td>
+                      <td className="px-4 py-3 text-sm font-mono text-gray-500">{formatAccountNo(p.account_no, p.bank)}</td>
                       <td className="px-4 py-3 text-sm font-medium text-gray-900">{p.name}</td>
                       <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{p.bank || DEFAULT_BANK}</span></td>
                       <td className="px-4 py-3 text-sm font-semibold text-green-600 text-right">Rs. {p.totalCollection.toFixed(2)}</td>
@@ -247,11 +264,11 @@ export default function MasterDataPage() {
                   {filteredParties.slice(0, visibleCount).map(p => (
                     <tr key={p.id} className="hover:bg-gray-50/50 transition-colors">
                       <td className="px-4 py-3 text-sm font-medium text-gray-900">{p.name}</td>
-                      <td className="px-4 py-3 text-sm font-mono text-gray-500">{p.account_no}</td>
+                      <td className="px-4 py-3 text-sm font-mono text-gray-500">{formatAccountNo(p.account_no, p.bank)}</td>
                       <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{p.bank || DEFAULT_BANK}</span></td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-1">
-                          <button onClick={() => setEditP({ id: p.id!, name: p.name, accountNo: p.account_no, bank: p.bank || DEFAULT_BANK })}
+                          <button onClick={() => setEditP({ id: p.id!, name: p.name, accountNo: formatAccountNo(p.account_no, p.bank), bank: p.bank || DEFAULT_BANK })}
                             className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors" title="Edit">
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -287,14 +304,24 @@ export default function MasterDataPage() {
               <input type="text" value={editP.name} onChange={e => setEditP({ ...editP, name: e.target.value })} className="input-field" required />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1.5">Account No (3 digits)</label>
-              <input type="text" value={editP.accountNo} onChange={e => setEditP({ ...editP, accountNo: e.target.value })} maxLength={3} className="input-field" required />
-            </div>
-            <div>
               <label className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
               <select value={editP.bank} onChange={e => setEditP({ ...editP, bank: e.target.value })} className="input-field" required>
                 {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
               </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1.5">
+                Account No ({editP.bank === 'Sarangpur Bank' ? '1–3 digits' : '3 digits'})
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={editP.accountNo}
+                onChange={e => setEditP({ ...editP, accountNo: e.target.value.replace(/\D/g, '').slice(0, 3) })}
+                maxLength={3}
+                className="input-field"
+                required
+              />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="secondary" onClick={() => setEditP(null)}>Cancel</Button>

@@ -14,6 +14,7 @@ import { EmptyState } from '../components/ui/EmptyState'
 import { TableSkeleton } from '../components/ui/TableSkeleton'
 import { exportForSelf, writeWorkbookToFile } from '../lib/cashCollectionService'
 import { BANKS, DEFAULT_BANK } from '../lib/banks'
+import { bankOf, formatAccountNo, isValidStoredAccount, matchesParty } from '../lib/accounts'
 
 const COLLECTORS = ['Kalpesh', 'Sanjay', 'Supan', 'Vipul']
 
@@ -62,25 +63,29 @@ export default function DailyCashCollectionDashboard() {
     if (!partySearch) return []
     const s = partySearch.toLowerCase()
     return parties.filter(p =>
-      p.name.toLowerCase().includes(s) || p.account_no.includes(partySearch)
+      p.name.toLowerCase().includes(s) ||
+      p.account_no.includes(partySearch) ||
+      formatAccountNo(p.account_no, p.bank).toLowerCase().includes(s) ||
+      bankOf(p.bank).toLowerCase().includes(s)
     )
   }, [parties, partySearch])
 
   const handlePartySelect = async (party: typeof parties[0]) => {
+    const partyBank = bankOf(party.bank)
     setAccountNo(party.account_no)
     setPartyName(party.name)
-    setBank(party.bank || DEFAULT_BANK)
-    setPartySearch(`${party.name} (${party.account_no})`)
+    setBank(partyBank)
+    setPartySearch(`${party.name} (${formatAccountNo(party.account_no, partyBank)} • ${partyBank})`)
     setShowDropdown(false)
     const [pastRes, todayRes, pastWdRes, todayWdRes] = await Promise.all([
       supabase.from('cash_collections').select('amount')
-        .lt('date', today).eq('account_no', party.account_no),
+        .lt('date', today).eq('account_no', party.account_no).eq('bank', partyBank),
       supabase.from('cash_collections').select('amount')
-        .eq('date', today).eq('account_no', party.account_no),
+        .eq('date', today).eq('account_no', party.account_no).eq('bank', partyBank),
       supabase.from('withdrawals').select('amount')
-        .lt('date', today).eq('account_no', party.account_no),
+        .lt('date', today).eq('account_no', party.account_no).eq('bank', partyBank),
       supabase.from('withdrawals').select('amount')
-        .eq('date', today).eq('account_no', party.account_no),
+        .eq('date', today).eq('account_no', party.account_no).eq('bank', partyBank),
     ])
     const pastColl = (pastRes.data || []).reduce((s, e) => s + e.amount, 0)
     const todayColl = (todayRes.data || []).reduce((s, e) => s + e.amount, 0)
@@ -94,7 +99,7 @@ export default function DailyCashCollectionDashboard() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!date || !accountNo || !amount || !bank) return
-    if (accountNo.length !== 3 || isNaN(Number(accountNo))) return
+    if (!isValidStoredAccount(accountNo)) return
     const amt = parseFloat(amount)
     if (isNaN(amt) || amt <= 0) return
 
@@ -201,7 +206,7 @@ export default function DailyCashCollectionDashboard() {
                         className="w-full text-left px-4 py-2.5 hover:bg-gray-50 transition-colors border-b border-gray-50 last:border-0"
                       >
                         <div className="text-sm font-medium text-gray-900">{p.name}</div>
-                        <div className="text-xs text-gray-400">Account: {p.account_no} &bull; {p.bank || DEFAULT_BANK}</div>
+                        <div className="text-xs text-gray-400">Account: {formatAccountNo(p.account_no, p.bank)} &bull; {p.bank || DEFAULT_BANK}</div>
                       </button>
                     )) : (
                       <div className="p-4 text-center text-sm text-gray-400">No parties found</div>
@@ -295,11 +300,12 @@ export default function DailyCashCollectionDashboard() {
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {todayEntries.map(entry => {
-                    const party = parties.find(p => p.account_no === entry.account_no)
+                    const party = parties.find(p => matchesParty(entry.account_no, entry.bank, p))
+                    const entryBank = entry.bank || party?.bank || DEFAULT_BANK
                     return (
                       <tr key={entry.id} className="hover:bg-gray-50/50 transition-colors">
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">{party?.name || 'Unknown'}</td>
-                        <td className="px-4 py-3 text-sm font-mono text-gray-500">{entry.account_no}</td>
+                        <td className="px-4 py-3 text-sm font-mono text-gray-500">{formatAccountNo(entry.account_no, entryBank)}</td>
                         <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{entry.bank || party?.bank || DEFAULT_BANK}</span></td>
                         <td className="px-4 py-3 text-sm font-semibold text-green-600 text-right">Rs. {entry.amount.toFixed(2)}</td>
                         <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{entry.collector}</span></td>

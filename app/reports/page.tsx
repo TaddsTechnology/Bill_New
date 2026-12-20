@@ -14,6 +14,7 @@ import { EmptyState } from '../../components/ui/EmptyState'
 import { TableSkeleton } from '../../components/ui/TableSkeleton'
 import { exportForSelf, exportForBank, writeWorkbookToFile } from '../../lib/cashCollectionService'
 import { BANKS, DEFAULT_BANK } from '../../lib/banks'
+import { accountKey, bankOf, formatAccountNo, matchesParty, normalizeAccountNo } from '../../lib/accounts'
 
 export default function ReportsPage() {
   const { parties } = useParties()
@@ -64,7 +65,7 @@ export default function ReportsPage() {
       .order('date', { ascending: false }).order('id', { ascending: false })
     if (filterFromDateRef.current) query = query.gte('date', filterFromDateRef.current)
     if (filterToDateRef.current) query = query.lte('date', filterToDateRef.current)
-    if (filterAccountRef.current) query = query.eq('account_no', filterAccountRef.current)
+    if (filterAccountRef.current) query = query.eq('account_no', normalizeAccountNo(filterAccountRef.current))
     const { data, error, count } = await query.range(offset, offset + limit - 1)
     if (error) return { data: [], total: 0 }
     return { data: data || [], total: count }
@@ -75,9 +76,12 @@ export default function ReportsPage() {
   const partyCollections = useMemo(() => {
     if (totalsLoading) return []
     const map = new Map<string, number>()
-    entries.forEach(e => map.set(e.account_no, (map.get(e.account_no) || 0) + e.amount))
-    const pmap = new Map(parties.map(p => [p.account_no, p.name]))
-    return Array.from(map.entries()).map(([ac, amt]) => ({ name: pmap.get(ac) || `Unknown (${ac})`, amount: amt }))
+    entries.forEach(e => {
+      const key = accountKey(e.account_no, e.bank)
+      map.set(key, (map.get(key) || 0) + e.amount)
+    })
+    const pmap = new Map(parties.map(p => [accountKey(p.account_no, p.bank), `${p.name} (${formatAccountNo(p.account_no, p.bank)} • ${bankOf(p.bank)})`]))
+    return Array.from(map.entries()).map(([key, amt]) => ({ name: pmap.get(key) || `Unknown (${key.replace('|', ' • ')})`, amount: amt }))
   }, [entries, parties, totalsLoading])
 
   const handleFilter = (e: React.FormEvent) => {
@@ -113,7 +117,7 @@ export default function ReportsPage() {
         .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
       if (fd) query = query.gte('date', fd)
       if (td) query = query.lte('date', td)
-      if (filterAccountRef.current) query = query.eq('account_no', filterAccountRef.current)
+      if (filterAccountRef.current) query = query.eq('account_no', normalizeAccountNo(filterAccountRef.current))
       if (bank) query = query.eq('bank', bank)
       const { data } = await query
       if (!data || data.length === 0) break
@@ -124,7 +128,7 @@ export default function ReportsPage() {
     return allData
   }, [])
 
-  const fetchAllWithdrawals = useCallback(async (fromDate?: string, toDate?: string) => {
+  const fetchAllWithdrawals = useCallback(async (fromDate?: string, toDate?: string, bank?: string) => {
     const fd = fromDate || filterFromDateRef.current
     const td = toDate || filterToDateRef.current
     const allData: Withdrawal[] = []
@@ -135,6 +139,7 @@ export default function ReportsPage() {
         .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
       if (fd) query = query.gte('date', fd)
       if (td) query = query.lte('date', td)
+      if (bank) query = query.eq('bank', bank)
       const { data } = await query
       if (!data || data.length === 0) break
       allData.push(...data)
@@ -147,19 +152,13 @@ export default function ReportsPage() {
   const exportSelf = async () => {
     try {
       const bank = selectedExportBank
-      const [allEntries, allWithdrawalsRaw] = await Promise.all([
+      const [allEntries, allWithdrawals] = await Promise.all([
         fetchAllForExport(undefined, undefined, bank),
-        fetchAllWithdrawals(),
+        fetchAllWithdrawals(undefined, undefined, bank || undefined),
       ])
 
-      const bankPartyAccounts = bank
-        ? new Set(parties.filter(p => (p.bank || DEFAULT_BANK) === bank).map(p => p.account_no))
-        : null
-      const allWithdrawals = bankPartyAccounts
-        ? allWithdrawalsRaw.filter(w => bankPartyAccounts.has(w.account_no))
-        : allWithdrawalsRaw
-      const exportParties = bankPartyAccounts
-        ? parties.filter(p => bankPartyAccounts.has(p.account_no))
+      const exportParties = bank
+        ? parties.filter(p => bankOf(p.bank) === bank)
         : parties
 
       let preRangeBalances: Map<string, number> | undefined
@@ -169,24 +168,29 @@ export default function ReportsPage() {
         let page = 0
         while (true) {
           let q = supabase.from('cash_collections')
-            .select('account_no, amount').lt('date', fd)
+            .select('account_no, amount, bank').lt('date', fd)
             .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
           if (bank) q = q.eq('bank', bank)
           const { data } = await q
           if (!data || data.length === 0) break
-          data.forEach(e => map.set(e.account_no, (map.get(e.account_no) || 0) + e.amount))
+          data.forEach(e => {
+            const key = accountKey(e.account_no, e.bank)
+            map.set(key, (map.get(key) || 0) + e.amount)
+          })
           if (data.length < PAGE_SIZE) break
           page++
         }
         page = 0
         while (true) {
-          const { data } = await supabase.from('withdrawals')
-            .select('account_no, amount').lt('date', fd)
+          let q = supabase.from('withdrawals')
+            .select('account_no, amount, bank').lt('date', fd)
             .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+          if (bank) q = q.eq('bank', bank)
+          const { data } = await q
           if (!data || data.length === 0) break
           data.forEach(w => {
-            if (bankPartyAccounts && !bankPartyAccounts.has(w.account_no)) return
-            map.set(w.account_no, (map.get(w.account_no) || 0) - w.amount)
+            const key = accountKey(w.account_no, w.bank)
+            map.set(key, (map.get(key) || 0) - w.amount)
           })
           if (data.length < PAGE_SIZE) break
           page++
@@ -347,18 +351,21 @@ export default function ReportsPage() {
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Date</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Party</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Account</th>
+                    <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Bank</th>
                     <th className="text-right px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Amount</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-gray-400 uppercase tracking-wider">Collector</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-50">
                   {entries.map(entry => {
-                    const party = parties.find(p => p.account_no === entry.account_no)
+                    const party = parties.find(p => matchesParty(entry.account_no, entry.bank, p))
+                    const entryBank = entry.bank || party?.bank || DEFAULT_BANK
                     return (
                       <tr key={entry.id} className="hover:bg-gray-50/50 transition-colors">
                         <td className="px-4 py-3 text-sm text-gray-600">{formatDate(entry.date)}</td>
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">{party?.name || 'Unknown'}</td>
-                        <td className="px-4 py-3 text-sm font-mono text-gray-500">{entry.account_no}</td>
+                        <td className="px-4 py-3 text-sm font-mono text-gray-500">{formatAccountNo(entry.account_no, entryBank)}</td>
+                        <td className="px-4 py-3 text-sm text-gray-600"><span className="badge badge-primary">{entryBank}</span></td>
                         <td className="px-4 py-3 text-sm font-semibold text-green-600 text-right">Rs. {entry.amount.toFixed(2)}</td>
                         <td className="px-4 py-3"><span className="badge badge-primary">{entry.collector}</span></td>
                       </tr>
@@ -368,7 +375,7 @@ export default function ReportsPage() {
               </table>
               {hasMore && (
                 <div ref={sentinelRef} className="py-2">
-                  <TableSkeleton rows={2} columns={5} />
+                  <TableSkeleton rows={2} columns={6} />
                 </div>
               )}
             </div>

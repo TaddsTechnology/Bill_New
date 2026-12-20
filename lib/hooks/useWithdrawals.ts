@@ -43,10 +43,11 @@ export function useWithdrawals() {
     return true
   }, [addToast])
 
-  const getFiltered = useCallback(async (date?: string | null, accountNo?: string | null) => {
+  const getFiltered = useCallback(async (date?: string | null, accountNo?: string | null, bank?: string | null) => {
     let query = supabase.from('withdrawals').select('*').order('date', { ascending: false }).order('id', { ascending: false })
     if (date) query = query.eq('date', date)
     if (accountNo) query = query.eq('account_no', accountNo)
+    if (bank) query = query.eq('bank', bank)
     const { data, error } = await query
     if (error) { addToast('Failed to filter', 'error'); return [] }
     return data || []

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { supabase, type Party, type CashCollectionEntry } from '../supabaseClient'
+import { accountKey } from '../accounts'
 import { useToast } from './useToast'
 
 export function useParties() {
@@ -36,7 +37,7 @@ export function useParties() {
       .single()
 
     if (error) {
-      addToast(error.code === '23505' ? 'Account number already exists' : 'Failed to add party', 'error')
+      addToast(error.code === '23505' ? 'Account number already exists in this bank' : 'Failed to add party', 'error')
       return null
     }
     await load()
@@ -70,18 +71,20 @@ export function useParties() {
     return true
   }, [load, addToast])
 
-  const getPartyByAccountNo = useCallback(async (accountNo: string) => {
-    const { data, error } = await supabase
+  const getPartyByAccountNo = useCallback(async (accountNo: string, bank?: string) => {
+    let query = supabase
       .from('parties')
       .select('*')
       .eq('account_no', accountNo)
-      .single()
+    if (bank) query = query.eq('bank', bank)
+    const { data, error } = await query.single()
     if (error) return null
     return data
   }, [])
 
-  const getPartyCollectionsTotal = useCallback((entries: CashCollectionEntry[], accountNo: string) => {
-    return entries.filter(e => e.account_no === accountNo).reduce((sum, e) => sum + e.amount, 0)
+  const getPartyCollectionsTotal = useCallback((entries: CashCollectionEntry[], accountNo: string, bank?: string) => {
+    const key = accountKey(accountNo, bank)
+    return entries.filter(e => accountKey(e.account_no, e.bank) === key).reduce((sum, e) => sum + e.amount, 0)
   }, [])
 
   return { parties, loading, addParty, updateParty, deleteParty, getPartyByAccountNo, getPartyCollectionsTotal, reload: load }

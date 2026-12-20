@@ -1,4 +1,5 @@
 import { supabase, CashCollectionEntry, Party, Withdrawal } from './supabaseClient'
+import { accountKey, bankOf, normalizeAccountNo } from './accounts'
 import * as XLSX from 'xlsx-js-style'
 
 type CellStyle = NonNullable<XLSX.CellObject['s']>
@@ -130,10 +131,14 @@ const STYLES = {
 }
 
 /**
- * Pad a 3-digit account number with "50" prefix.
- * Example: "004" -> "50004", "8" -> "50008"
+ * Party code used in exports:
+ * - Kalupur Bank: "50" prefix + 3-digit padded account number ("004" -> "50004", "8" -> "50008")
+ * - Sarangpur Bank: direct account number, no "50" prefix ("1" -> 1, "123" -> 123)
  */
-export function toPartyCode(accountNo: string | number): number {
+export function toPartyCode(accountNo: string | number, bank?: string | null): number {
+  if (bankOf(bank) === 'Sarangpur Bank') {
+    return Number(normalizeAccountNo(accountNo))
+  }
   const padded = String(accountNo).padStart(3, '0')
   return Number(`50${padded}`)
 }
@@ -176,7 +181,8 @@ function buildDssWorksheet(
   withdrawals: Withdrawal[],
   opBalanceMap: Map<string, number>,
   fromDate: string,
-  toDate: string
+  toDate: string,
+  branch = 'KALUPUR'
 ) {
 
   // All days in the date range (including days with no data)
@@ -196,8 +202,9 @@ function buildDssWorksheet(
   entries.forEach(e => {
     if (e.date < fromDate || e.date > toDate) return
     const day = dayOfMonth(e.date)
-    if (!partyAmountMap.has(e.account_no)) partyAmountMap.set(e.account_no, new Map())
-    const m = partyAmountMap.get(e.account_no)!
+    const key = accountKey(e.account_no, e.bank)
+    if (!partyAmountMap.has(key)) partyAmountMap.set(key, new Map())
+    const m = partyAmountMap.get(key)!
     m.set(day, (m.get(day) || 0) + e.amount)
   })
 
@@ -206,13 +213,18 @@ function buildDssWorksheet(
   withdrawals.forEach(w => {
     if (w.date < fromDate || w.date > toDate) return
     const day = dayOfMonth(w.date)
-    if (!partyWithdrawalMap.has(w.account_no)) partyWithdrawalMap.set(w.account_no, new Map())
-    const m = partyWithdrawalMap.get(w.account_no)!
+    const key = accountKey(w.account_no, w.bank)
+    if (!partyWithdrawalMap.has(key)) partyWithdrawalMap.set(key, new Map())
+    const m = partyWithdrawalMap.get(key)!
     m.set(day, (m.get(day) || 0) + w.amount)
   })
 
   // Include all master-data parties (even those with no activity and zero balance)
-  const relevantParties = [...parties].sort((a, b) => a.account_no.localeCompare(b.account_no))
+  const relevantParties = [...parties].sort((a, b) => {
+    const bankCmp = bankOf(a.bank).localeCompare(bankOf(b.bank))
+    if (bankCmp !== 0) return bankCmp
+    return a.account_no.localeCompare(b.account_no, undefined, { numeric: true })
+  })
 
   // Build the AOA data
   const aoa: (string | number)[][] = []
@@ -229,7 +241,7 @@ function buildDssWorksheet(
   // Row 1: bank name (col B)
   aoa.push(['', 'PROGRESSIVE MERC. CO-OP BANK, '])
   // Row 2: branch (col A)
-  aoa.push(['KALUPUR', ''])
+  aoa.push([branch, ''])
   // Row 3: scheme (col B)
   aoa.push(['', 'DAILY SAVINGS SCHEME'])
   // Row 4: month/year (col B) - format " JUNE'2026     "
@@ -248,15 +260,16 @@ function buildDssWorksheet(
   let totMonthWithdrawal = 0
 
   relevantParties.forEach(party => {
-    const opBal = opBalanceMap.get(party.account_no) || 0
-    const dayMap = partyAmountMap.get(party.account_no) || new Map<number, number>()
-    const dayWithMap = partyWithdrawalMap.get(party.account_no) || new Map<number, number>()
+    const key = accountKey(party.account_no, party.bank)
+    const opBal = opBalanceMap.get(key) || 0
+    const dayMap = partyAmountMap.get(key) || new Map<number, number>()
+    const dayWithMap = partyWithdrawalMap.get(key) || new Map<number, number>()
     const dayValues = dayNumbers.map(d => dayMap.get(d) || 0)
     const withdrawalDayValues = dayNumbers.map(d => dayWithMap.get(d) || 0)
     const monthCollection = dayValues.reduce((s, v) => s + v, 0)
     const monthWithdrawal = withdrawalDayValues.reduce((s, v) => s + v, 0)
     const netBalance = opBal + monthCollection - monthWithdrawal
-    const accountNo5 = String(toPartyCode(party.account_no))
+    const accountNo5 = String(toPartyCode(party.account_no, party.bank))
     aoa.push([accountNo5, party.name, opBal, ...interleave(dayValues, withdrawalDayValues), monthCollection, monthWithdrawal, netBalance])
 
     totOpBal += opBal
@@ -456,11 +469,21 @@ export async function exportForSelf(
   const computeOpBalance = (beforeDate: string): Map<string, number> => {
     const map = new Map(preRangeBalances)
     entries.filter(e => e.date < beforeDate)
-      .forEach(e => map.set(e.account_no, (map.get(e.account_no) || 0) + e.amount))
+      .forEach(e => {
+        const key = accountKey(e.account_no, e.bank)
+        map.set(key, (map.get(key) || 0) + e.amount)
+      })
     wds.filter(w => w.date < beforeDate)
-      .forEach(w => map.set(w.account_no, (map.get(w.account_no) || 0) - w.amount))
+      .forEach(w => {
+        const key = accountKey(w.account_no, w.bank)
+        map.set(key, (map.get(key) || 0) - w.amount)
+      })
     return map
   }
+
+  // Branch header reflects the bank being exported (when the set is single-bank)
+  const isSarangpurOnly = parties.length > 0 && parties.every(p => bankOf(p.bank) === 'Sarangpur Bank')
+  const branch = isSarangpurOnly ? 'SARANGPUR' : 'KALUPUR'
 
   // One sheet per month
   const sortedKeys = Array.from(monthBuckets.keys()).sort()
@@ -474,7 +497,7 @@ export async function exportForSelf(
     const monthTo = toDate < monthLast ? toDate : monthLast
     const sheetName = formatMonthYear(monthFrom)
     const opBalances = computeOpBalance(monthFrom)
-    const ws = buildDssWorksheet(bucket.entries, parties, bucket.withdrawals, opBalances, monthFrom, monthTo)
+    const ws = buildDssWorksheet(bucket.entries, parties, bucket.withdrawals, opBalances, monthFrom, monthTo, branch)
     XLSX.utils.book_append_sheet(wb, ws, sheetName.substring(0, 31))
   })
 
@@ -499,7 +522,7 @@ export async function exportForBank(entries: CashCollectionEntry[]) {
     index + 1,
     'SD',
     5,
-    toPartyCode(entry.account_no),
+    toPartyCode(entry.account_no, entry.bank),
     Number(entry.amount.toFixed(2)),
     '',
     '',
@@ -575,7 +598,7 @@ function buildPartyWorksheet(
   aoa.push(['', 'PROGRESSIVE MERC. CO-OP BANK, '])
   aoa.push(['KALUPUR', ''])
   aoa.push(['', 'DAILY SAVINGS SCHEME'])
-  const displayName = `${party.name} - ${toPartyCode(party.account_no)}`
+  const displayName = `${party.name} - ${toPartyCode(party.account_no, party.bank)}`
   aoa.push(['', displayName])
   aoa.push(['', ` ${monthKey}     `])
 
@@ -692,8 +715,9 @@ export async function exportForParty(
   withdrawals: Withdrawal[],
   options?: { fromDate?: string; toDate?: string }
 ): Promise<XLSX.WorkBook> {
-  const partyEntries = entries.filter(e => e.account_no === party.account_no)
-  const partyWithdrawals = withdrawals.filter(w => w.account_no === party.account_no)
+  const partyKey = accountKey(party.account_no, party.bank)
+  const partyEntries = entries.filter(e => accountKey(e.account_no, e.bank) === partyKey)
+  const partyWithdrawals = withdrawals.filter(w => accountKey(w.account_no, w.bank) === partyKey)
 
   // Group by month
   const monthBuckets = new Map<string, { entries: CashCollectionEntry[]; withdrawals: Withdrawal[]; fromDate: string; toDate: string }>()
@@ -730,7 +754,7 @@ export async function exportForParty(
       ['', 'PROGRESSIVE MERC. CO-OP BANK, '],
       ['KALUPUR', ''],
       ['', 'DAILY SAVINGS SCHEME'],
-      ['', `${party.name} - ${toPartyCode(party.account_no)}`],
+      ['', `${party.name} - ${toPartyCode(party.account_no, party.bank)}`],
       [''],
       ['No transactions found for the selected period.'],
     ])
@@ -930,12 +954,13 @@ export async function deleteParty(id: number) {
 /**
  * Get party by account number
  */
-export async function getPartyByAccountNo(accountNo: string) {
-  const { data, error } = await supabase
+export async function getPartyByAccountNo(accountNo: string, bank?: string) {
+  let query = supabase
     .from('parties')
     .select('*')
     .eq('account_no', accountNo)
-    .single()
+  if (bank) query = query.eq('bank', bank)
+  const { data, error } = await query.single()
   
   if (error) {
     console.error('Error fetching party:', error)
@@ -948,14 +973,16 @@ export async function getPartyByAccountNo(accountNo: string) {
 /**
  * Get today's collections for a specific party
  */
-export async function getTodaysCollectionsForParty(accountNo: string) {
+export async function getTodaysCollectionsForParty(accountNo: string, bank?: string) {
   const today = new Date().toISOString().split('T')[0]
   
-  const { data, error } = await supabase
+  let query = supabase
     .from('cash_collections')
     .select('amount')
     .eq('account_no', accountNo)
     .eq('date', today)
+  if (bank) query = query.eq('bank', bank)
+  const { data, error } = await query
   
   if (error) {
     console.error('Error fetching today\'s collections for party:', error)
@@ -968,12 +995,14 @@ export async function getTodaysCollectionsForParty(accountNo: string) {
 /**
  * Get all collections for a specific party
  */
-export async function getAllCollectionsForParty(accountNo: string) {
-  const { data, error } = await supabase
+export async function getAllCollectionsForParty(accountNo: string, bank?: string) {
+  let query = supabase
     .from('cash_collections')
     .select('*')
     .eq('account_no', accountNo)
     .order('date', { ascending: false }).order('id', { ascending: false })
+  if (bank) query = query.eq('bank', bank)
+  const { data, error } = await query
   
   if (error) {
     console.error('Error fetching collections for party:', error)
@@ -1110,10 +1139,11 @@ export async function exportEntriesToExcel(entries: CashCollectionEntry[], parti
 export async function getPartyCollectionTotals(): Promise<Record<string, number>> {
   const { data } = await supabase
     .from('cash_collections')
-    .select('account_no, amount')
+    .select('account_no, amount, bank')
   const map: Record<string, number> = {}
   ;(data || []).forEach(e => {
-    map[e.account_no] = (map[e.account_no] || 0) + e.amount
+    const key = accountKey(e.account_no, e.bank)
+    map[key] = (map[key] || 0) + e.amount
   })
   return map
 }
@@ -1125,10 +1155,11 @@ export async function getPartyCollectionTotals(): Promise<Record<string, number>
 export async function getPartyWithdrawalTotals(): Promise<Record<string, number>> {
   const { data } = await supabase
     .from('withdrawals')
-    .select('account_no, amount')
+    .select('account_no, amount, bank')
   const map: Record<string, number> = {}
   ;(data || []).forEach(e => {
-    map[e.account_no] = (map[e.account_no] || 0) + e.amount
+    const key = accountKey(e.account_no, e.bank)
+    map[key] = (map[key] || 0) + e.amount
   })
   return map
 }
@@ -1138,6 +1169,7 @@ export interface CleanupEntry {
   date: string
   account_no: string
   amount: number
+  bank?: string
   type: 'collection' | 'withdrawal'
   collector?: string
 }
@@ -1152,13 +1184,13 @@ export async function getEntriesForCleanup(
 ): Promise<CleanupEntry[]> {
   let collQuery = supabase
     .from('cash_collections')
-    .select('id, date, account_no, amount, collector')
+    .select('id, date, account_no, amount, collector, bank')
     .gte('date', fromDate)
     .lte('date', toDate)
 
   let wdQuery = supabase
     .from('withdrawals')
-    .select('id, date, account_no, amount')
+    .select('id, date, account_no, amount, bank')
     .gte('date', fromDate)
     .lte('date', toDate)
 
@@ -1180,6 +1212,7 @@ export async function getEntriesForCleanup(
     date: e.date,
     account_no: e.account_no,
     amount: e.amount,
+    bank: e.bank,
     type: 'collection' as const,
     collector: e.collector,
   }))
@@ -1189,6 +1222,7 @@ export async function getEntriesForCleanup(
     date: w.date,
     account_no: w.account_no,
     amount: w.amount,
+    bank: w.bank,
     type: 'withdrawal' as const,
   }))
 
