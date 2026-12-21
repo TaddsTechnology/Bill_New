@@ -63,12 +63,25 @@ export default function DailyCashCollectionDashboard() {
     if (!partySearch) return []
     const s = partySearch.toLowerCase()
     return parties.filter(p =>
-      p.name.toLowerCase().includes(s) ||
-      p.account_no.includes(partySearch) ||
-      formatAccountNo(p.account_no, p.bank).toLowerCase().includes(s) ||
-      bankOf(p.bank).toLowerCase().includes(s)
+      bankOf(p.bank) === bank && (
+        p.name.toLowerCase().includes(s) ||
+        p.account_no.includes(partySearch) ||
+        formatAccountNo(p.account_no, p.bank).toLowerCase().includes(s)
+      )
     )
-  }, [parties, partySearch])
+  }, [parties, partySearch, bank])
+
+  const handleBankChange = (nextBank: string) => {
+    setBank(nextBank)
+    if (accountNo) {
+      setAccountNo('')
+      setPartyName('')
+      setPartySearch('')
+      setPartyPastTotal(0)
+      setPartyTodayTotal(0)
+      setShowDropdown(false)
+    }
+  }
 
   const handlePartySelect = async (party: typeof parties[0]) => {
     const partyBank = bankOf(party.bank)
@@ -176,7 +189,7 @@ export default function DailyCashCollectionDashboard() {
               </div>
               <div>
                 <label htmlFor="bank" className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
-                <select id="bank" value={bank} onChange={e => setBank(e.target.value)} className="input-field" required>
+                <select id="bank" value={bank} onChange={e => handleBankChange(e.target.value)} className="input-field" required>
                   {BANKS.map(b => <option key={b} value={b}>{b}</option>)}
                 </select>
               </div>
@@ -191,7 +204,7 @@ export default function DailyCashCollectionDashboard() {
                   onChange={e => { setPartySearch(e.target.value); setShowDropdown(true) }}
                   onFocus={() => setShowDropdown(true)}
                   className="input-field pr-10"
-                  placeholder="Type name or account number..."
+                  placeholder={`Search ${bank} party by name or account...`}
                   autoComplete="off"
                 />
                 <svg className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">

@@ -209,13 +209,21 @@ export default function ReportsPage() {
   const exportBank = async () => {
     try {
       const bank = selectedExportBank
+      if (!bank) {
+        addToast('Select Kalupur Bank or Sarangpur Bank for bank export', 'error')
+        return
+      }
       const allEntries = await fetchAllForExport(undefined, undefined, bank)
-      const ws = await exportForBank(allEntries)
+      if (allEntries.length === 0) {
+        addToast(`No entries found for ${bank}`, 'info')
+        return
+      }
+      const ws = await exportForBank(allEntries, bank)
       const XLSX = await import('xlsx-js-style')
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, 'Bank File')
-      XLSX.writeFile(wb, bank ? `For Bank - ${bank}.xlsx` : 'For Bank.xlsx')
-      addToast(bank ? `Bank file exported (${bank})` : 'Bank file exported', 'success')
+      XLSX.writeFile(wb, `For Bank - ${bank}.xlsx`)
+      addToast(`Bank file exported (${bank})`, 'success')
     } catch {
       addToast('Failed to export bank file', 'error')
     }
@@ -267,7 +275,7 @@ export default function ReportsPage() {
             </svg>
             Export for Personal Use
           </Button>
-          <Button onClick={exportBank} variant="primary" size="lg" className="flex-1" disabled={entries.length === 0}>
+          <Button onClick={exportBank} variant="primary" size="lg" className="flex-1" disabled={entries.length === 0 || !selectedExportBank} title={!selectedExportBank ? 'Select a bank (Kalupur Bank or Sarangpur Bank) to export for bank' : undefined}>
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
             </svg>

@@ -504,15 +504,91 @@ export async function exportForSelf(
   return wb
 }
 
+const SARANGPUR_BANK_ACNO = 5826
+const SARANGPUR_HEADER = ['SRNO_NUMBER', 'AGENTCODE', 'PARTYCODE', 'AMOUNT', 'TRTP', 'ACTTYPE', 'ACNO', 'CHEQUENO', 'STATUS']
+
+/**
+ * Build the Sarangpur Bank collection file worksheet.
+ * Columns: SRNO_NUMBER | AGENTCODE | PARTYCODE | AMOUNT | TRTP | ACTTYPE | ACNO | CHEQUENO | STATUS
+ * - AGENTCODE = 5 (fixed)
+ * - PARTYCODE = direct account number (no "50" prefix)
+ * - TRTP = "C", ACTTYPE = "SB" (fixed)
+ * - ACNO = 5826 (fixed)
+ * - CHEQUENO, STATUS = blank
+ */
+function buildSarangpurBankWorksheet(entries: CashCollectionEntry[]): XLSX.WorkSheet {
+  const sortedEntries = [...entries].sort((a, b) =>
+    normalizeAccountNo(a.account_no).localeCompare(normalizeAccountNo(b.account_no), undefined, { numeric: true })
+  )
+
+  const data = sortedEntries.map((entry, index) => [
+    index + 1,
+    5,
+    toPartyCode(entry.account_no, 'Sarangpur Bank'),
+    Number(entry.amount.toFixed(2)),
+    'C',
+    'SB',
+    SARANGPUR_BANK_ACNO,
+    '',
+    '',
+  ])
+
+  const ws = XLSX.utils.aoa_to_sheet([SARANGPUR_HEADER, ...data])
+
+  const headerStyle: CellStyle = {
+    font: { bold: true, color: { rgb: 'FFFFFF' } },
+    fill: { fgColor: { rgb: '1F4E79' } },
+    alignment: { horizontal: 'center', vertical: 'middle' },
+    border: BORDER,
+  }
+  const colCount = SARANGPUR_HEADER.length
+  for (let c = 0; c < colCount; c++) {
+    setCellStyle(ws, XLSX.utils.encode_cell({ r: 0, c }), headerStyle)
+  }
+
+  data.forEach((_, idx) => {
+    const rowIdx = 1 + idx
+    const isEven = idx % 2 === 1
+    for (let c = 0; c < colCount; c++) {
+      const ref = XLSX.utils.encode_cell({ r: rowIdx, c })
+      const baseStyle: CellStyle = c === 3
+        ? { alignment: { horizontal: 'right' }, numFmt: '#,##0.00', border: BORDER, fill: { fgColor: { rgb: 'E2EFDA' } } }
+        : { alignment: { horizontal: 'center' }, border: BORDER }
+      setCellStyle(ws, ref, { ...baseStyle, ...(isEven && c !== 3 ? STYLES.rowEven : {}) })
+    }
+  })
+
+  ws['!cols'] = [
+    { wch: 14 },  // SRNO_NUMBER
+    { wch: 12 },  // AGENTCODE
+    { wch: 12 },  // PARTYCODE
+    { wch: 12 },  // AMOUNT
+    { wch: 8 },   // TRTP
+    { wch: 10 },  // ACTTYPE
+    { wch: 10 },  // ACNO
+    { wch: 12 },  // CHEQUENO
+    { wch: 10 },  // STATUS
+  ]
+
+  return ws
+}
+
 /**
  * Export entries to Excel format - For Bank (Cooperative Bank File Format)
- * Columns: SRNO_NUMBER | ACTYP | AGENTCODE | PARTYCODE | AMOUNT | TRTP | CHEQUENO | STATUS
+ *
+ * Kalupur Bank columns:
+ * SRNO_NUMBER | ACTYP | AGENTCODE | PARTYCODE | AMOUNT | TRTP | CHEQUENO | STATUS
  * - ACTYP = "SD" (fixed)
  * - AGENTCODE = 5 (fixed)
  * - PARTYCODE = "50" + 3-digit account_no (e.g. "50004")
  * - TRTP, CHEQUENO, STATUS = blank
+ *
+ * Sarangpur Bank uses its own layout (see buildSarangpurBankWorksheet).
  */
-export async function exportForBank(entries: CashCollectionEntry[]) {
+export async function exportForBank(entries: CashCollectionEntry[], bank?: string) {
+  if (bankOf(bank) === 'Sarangpur Bank') {
+    return buildSarangpurBankWorksheet(entries)
+  }
 
   const sortedEntries = [...entries].sort((a, b) =>
     a.account_no.localeCompare(b.account_no, undefined, { numeric: true })
