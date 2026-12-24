@@ -552,7 +552,7 @@ function buildSarangpurBankWorksheet(entries: CashCollectionEntry[]): XLSX.WorkS
     for (let c = 0; c < colCount; c++) {
       const ref = XLSX.utils.encode_cell({ r: rowIdx, c })
       const baseStyle: CellStyle = c === 3
-        ? { alignment: { horizontal: 'right' }, numFmt: '#,##0.00', border: BORDER, fill: { fgColor: { rgb: 'E2EFDA' } } }
+        ? { alignment: { horizontal: 'right' }, numFmt: '#,##0.00', border: BORDER }
         : { alignment: { horizontal: 'center' }, border: BORDER }
       setCellStyle(ws, ref, { ...baseStyle, ...(isEven && c !== 3 ? STYLES.rowEven : {}) })
     }

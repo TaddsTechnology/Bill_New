@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useCallback, useRef } from 'react'
+import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import DashboardLayout from '../dashboard-layout'
 import { supabase, type Withdrawal, type CashCollectionEntry } from '../../lib/supabaseClient'
 import { useParties } from '../../lib/hooks/useParties'
@@ -22,15 +22,16 @@ export default function ReportsPage() {
   const [filterFromDate, setFilterFromDate] = useState('')
   const [filterToDate, setFilterToDate] = useState('')
   const [filterAccount, setFilterAccount] = useState('')
-  const [selectedExportBank, setSelectedExportBank] = useState('')
+  const [selectedBank, setSelectedBank] = useState('')
   const filterFromDateRef = useRef('')
   const filterToDateRef = useRef('')
   const filterAccountRef = useRef('')
+  const filterBankRef = useRef('')
   const [totalCollection, setTotalCollection] = useState(0)
   const [totalWithdrawal, setTotalWithdrawal] = useState(0)
   const [totalsLoading, setTotalsLoading] = useState(true)
 
-  const refreshTotals = useCallback(async (from?: string, to?: string) => {
+  const refreshTotals = useCallback(async (from?: string, to?: string, bank?: string) => {
     setTotalsLoading(true)
     try {
       const PAGE = 1000
@@ -42,6 +43,7 @@ export default function ReportsPage() {
             .range(page * PAGE, (page + 1) * PAGE - 1)
           if (from) q = q.gte('date', from)
           if (to) q = q.lte('date', to)
+          if (bank) q = q.eq('bank', bank)
           const { data } = await q
           if (!data || data.length === 0) break
           sum += data.reduce((s, e) => s + e.amount, 0)
@@ -60,12 +62,17 @@ export default function ReportsPage() {
     }
   }, [addToast])
 
+  useEffect(() => {
+    refreshTotals(undefined, undefined, '')
+  }, [refreshTotals])
+
   const entriesFetcher = useCallback(async (offset: number, limit: number) => {
     let query = supabase.from('cash_collections').select('*', { count: 'exact' })
       .order('date', { ascending: false }).order('id', { ascending: false })
     if (filterFromDateRef.current) query = query.gte('date', filterFromDateRef.current)
     if (filterToDateRef.current) query = query.lte('date', filterToDateRef.current)
     if (filterAccountRef.current) query = query.eq('account_no', normalizeAccountNo(filterAccountRef.current))
+    if (filterBankRef.current) query = query.eq('bank', filterBankRef.current)
     const { data, error, count } = await query.range(offset, offset + limit - 1)
     if (error) return { data: [], total: 0 }
     return { data: data || [], total: count }
@@ -90,7 +97,7 @@ export default function ReportsPage() {
     filterToDateRef.current = filterToDate
     filterAccountRef.current = filterAccount
     reload()
-    refreshTotals(filterFromDate || undefined, filterToDate || undefined)
+    refreshTotals(filterFromDate || undefined, filterToDate || undefined, filterBankRef.current || undefined)
   }
 
   const handleClear = () => {
@@ -101,7 +108,18 @@ export default function ReportsPage() {
     filterToDateRef.current = ''
     filterAccountRef.current = ''
     reload()
-    refreshTotals()
+    refreshTotals(undefined, undefined, filterBankRef.current || undefined)
+  }
+
+  const handleBankChange = (nextBank: string) => {
+    setSelectedBank(nextBank)
+    filterBankRef.current = nextBank
+    reload()
+    refreshTotals(
+      filterFromDateRef.current || undefined,
+      filterToDateRef.current || undefined,
+      nextBank || undefined
+    )
   }
 
   const PAGE_SIZE = 1000
@@ -151,7 +169,7 @@ export default function ReportsPage() {
 
   const exportSelf = async () => {
     try {
-      const bank = selectedExportBank
+      const bank = selectedBank
       const [allEntries, allWithdrawals] = await Promise.all([
         fetchAllForExport(undefined, undefined, bank),
         fetchAllWithdrawals(undefined, undefined, bank || undefined),
@@ -208,7 +226,7 @@ export default function ReportsPage() {
 
   const exportBank = async () => {
     try {
-      const bank = selectedExportBank
+      const bank = selectedBank
       if (!bank) {
         addToast('Select Kalupur Bank or Sarangpur Bank for bank export', 'error')
         return
@@ -258,11 +276,11 @@ export default function ReportsPage() {
 
         <div className="flex flex-col sm:flex-row gap-3 mb-3 sm:items-end">
           <div className="sm:w-56 shrink-0">
-            <label htmlFor="exportBank" className="block text-xs font-medium text-gray-600 mb-1.5">Bank for Export</label>
+            <label htmlFor="reportBank" className="block text-xs font-medium text-gray-600 mb-1.5">Bank</label>
             <select
-              id="exportBank"
-              value={selectedExportBank}
-              onChange={e => setSelectedExportBank(e.target.value)}
+              id="reportBank"
+              value={selectedBank}
+              onChange={e => handleBankChange(e.target.value)}
               className="input-field"
             >
               <option value="">All Banks</option>
@@ -275,7 +293,7 @@ export default function ReportsPage() {
             </svg>
             Export for Personal Use
           </Button>
-          <Button onClick={exportBank} variant="primary" size="lg" className="flex-1" disabled={entries.length === 0 || !selectedExportBank} title={!selectedExportBank ? 'Select a bank (Kalupur Bank or Sarangpur Bank) to export for bank' : undefined}>
+          <Button onClick={exportBank} variant="primary" size="lg" className="flex-1" disabled={entries.length === 0 || !selectedBank} title={!selectedBank ? 'Select a bank (Kalupur Bank or Sarangpur Bank) to export for bank' : undefined}>
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
             </svg>
